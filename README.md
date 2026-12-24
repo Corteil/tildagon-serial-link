@@ -28,7 +28,7 @@ A proto hexpansion and a Raspberry Pi Debug Probe (its UART socket), or another 
 
 ```sh
 mpremote mkdir :apps/serial_link
-mpremote cp __init__.py app.py link.py metadata.json tildagon.toml :apps/serial_link/
+mpremote cp __init__.py app.py link.py talk.py metadata.json tildagon.toml :apps/serial_link/
 mpremote reset
 ```
 
@@ -41,10 +41,36 @@ Up and down pick a line, C changes it, left and right change the port, F leaves.
 | Link | Moves the REPL to the port, or back. If something with an EEPROM is in the port, it asks first |
 | Port | 1 to 6. Changing it switches the link and At start-up off |
 | At start-up | Moves the REPL each time the badge starts. The link must be on first |
-| Test | Sends a line, with a number and the time since the badge started |
+| Two-way test | Checks both directions, with the computer |
+| Loopback test | Checks the badge and the hexpansion's wires, without the computer |
+| Monitor | Shows what comes in |
 
 **At start-up** adds a few lines to the badge's `boot.py`, between two marks, and takes them out again. The rest of
 that file is left alone. Turn it off before you put another hexpansion in that port.
+
+### Two-way test
+
+Open a terminal on the computer first (`mpremote connect PORT repl`). The badge sends a random 4-digit number, and you
+type it back there and press Enter, within 20 seconds. The badge doesn't show the number, so a right answer means that
+both directions work.
+
+- No number on the computer: check HS_F to the adapter's RX.
+- A number, but "Nothing came back": check HS_G to the adapter's TX.
+- "Not the number": something came in. Look at it in Monitor.
+
+### Loopback test
+
+Take the adapter's wires off HS_F and HS_G, and join HS_F to HS_G. The badge sends a line and looks for the same line
+coming back. If this passes and the two-way test doesn't, the fault is on the adapter's side. Take the join out
+afterwards, or everything the badge prints is typed back into its REPL.
+
+### Monitor
+
+White space and other bytes that don't print are shown in orange: `·` for a space, `\t`, `\r`, `\n`, and `\x1b` and so on
+for the rest. Left and right show or hide the white space, C clears. It shows what comes in, not what the badge sends.
+Ctrl-C can't be shown, as it still stops the badge's apps. A large paste may lose some bytes.
+
+What is typed over USB goes to the same place, so it counts in the tests and shows in the monitor.
 
 With the badge and the adapter both plugged in, tell `mpremote` which to use:
 

@@ -97,9 +97,25 @@ module("system.eventbus", eventbus=module("bus", on=lambda *a: None))
 # The app as a package, whatever this folder is called
 package = module("serial_link", __name__="serial_link", __spec__=None)
 package.__path__ = HERE + "/.." if sys.implementation.name == "micropython" else [HERE + "/.."]
-from serial_link import app as A, link  # noqa: E402
+from serial_link import app as A, link, talk  # noqa: E402
 
-A.time = clock
+A.time = talk.time = clock
+wire = [b"", False]  # what is waiting to be read; whether what is printed comes back
+
+
+def read(most=256):
+    got, wire[0] = wire[0][:most], wire[0][most:]
+    return got
+
+
+def said(*words):
+    lines.append(" ".join(words))
+    if wire[1]:
+        wire[0] += (lines[-1] + "\r\n").encode()
+
+
+lines = []
+real_read, talk.read, talk.print = talk.read, read, said
 link.BOOT = "/tmp/serial_link_boot.py"
 
 
@@ -139,13 +155,119 @@ def test_moving_it_and_back():
     assert link.port() is None
 
 
-def test_the_test_line():
+def on_a_row(row):
     restart()
+    lines.clear()
+    wire[:] = [b"", False]
+    link.start(1)
     a = fresh()
+    a.picked = A.ROWS.index(row)
+    now[0] += 1000
+    a.update(0)
+    now[0] += 500
+    a.update(0)
+    now[0] += 500
+    press(a, "CONFIRM")
+    return a
+
+
+def types(a, data):
+    wire[0] += data
+    now[0] += 50
+    a.update(0)
+
+
+def test_two_way():
+    a = on_a_row("Two-way test")
+    number = a.page.number
+    assert len(number) == 4 and number in lines[0]
+    c = Ctx()
+    a.draw(c)
+    assert not any(number in w for w in c.words)  # only the Pi has it
+    types(a, b"12\r")
+    assert a.page.done is None and a.page.said == "Got 12"
+    types(a, number[:2].encode())
+    types(a, b"x\x7f" + number[2:].encode())
+    assert a.page.done is None
+    types(a, b"\r")
+    assert a.page.done is True and lines[-1] == "Serial link: both ways work"
+    now[0] += 400
+    press(a, "CONFIRM")  # again
+    assert a.page.done is None
+    press(a, "CANCEL")
+    assert a.page is None and a.gone == 0
+
+
+def test_two_way_fails():
+    for data, said_ in ((b"", "Nothing came back"), (b"\x00", "Not the number"), (b"99\r", "Not the number")):
+        a = on_a_row("Two-way test")
+        types(a, data)
+        for _ in range(41):
+            now[0] += 500
+            a.update(0)
+        assert (a.page.done, a.page.said) == (False, said_), a.page.said
+    a = on_a_row("Loopback test")
+    wire[1] = True  # joined by mistake: its own number mustn't pass
+    a.page = talk.TwoWay()
+    types(a, b"")
+    assert (a.page.done, a.page.said) == (False, "It hears itself")
+
+
+def test_loopback():
+    for back, done, said_ in ((True, True, "Loopback works"), (False, False, "Nothing came back")):
+        a = on_a_row("Loopback test")
+        wire[1] = back
+        press(a, "CONFIRM")  # the badge repeating the C that opened it
+        assert a.page == "loopback"
+        now[0] += 400
+        press(a, "CONFIRM")
+        if back:
+            wire[0] = b"[Screen reader] Loopback\r\n" + wire[0]
+        for _ in range(5):
+            types(a, b"")
+            now[0] += 450
+        assert (a.page.done, a.page.said) == (done, said_), a.page.said
+
+
+def test_the_tests_need_the_link():
+    a = on_a_row("Monitor")
+    link.stop()
+    press(a, "CANCEL")
+    now[0] += 400
     press(a, "UP", "CONFIRM")
-    assert a.said == "Link is off: sent to USB only"
-    press(a, "DOWN", "CONFIRM", "UP", "CONFIRM")
-    assert a.said == "Test 2 sent"
+    assert a.page is None and a.error == "Switch the link on first"
+
+
+def test_monitor():
+    a = on_a_row("Monitor")
+    c = Ctx()
+    types(a, b"a b\t\r")
+    a.draw(c)
+    types(a, b"\nc\rd\n\n\x1b\xe9")
+    a.draw(c)
+    assert a.page.count == 13
+    M = True
+    assert a.page.rows == [[("a", False), ("\xb7", M), ("b", False), ("\\t\\r\\n", M)],
+                           [("c", False), ("\\r", M)], [("d", False), ("\\n", M)], [("\\n", M)],
+                           [("\\x1b\\xe9", M)]], a.page.rows
+    press(a, "RIGHT")
+    a.draw(c)
+    assert a.page.rows == [[("a b    ", False)], [("c", False)], [("d", False)], [], [("\\x1b\\xe9", M)]]
+    press(a, "CONFIRM")
+    a.draw(c)
+    assert a.page.rows == [[]] and a.page.count == 0
+    types(a, b"x" * 2000)
+    for _ in range(9):
+        types(a, b"")
+        a.draw(c)
+    assert a.page.count == 2000 and len(a.page.rows) == 8 and len(a.page.rows[0][0][0]) == 26
+    now[0] += 5000  # left and came back
+    a.update(0)
+    assert a.page is None
+
+
+def test_the_real_read_does_not_wait():
+    assert isinstance(real_read(4), bytes)
 
 
 def test_a_real_failure_is_told():
@@ -231,7 +353,12 @@ class Ctx:
         self.words = []
 
     def __getattr__(self, name):
+        if name == "a11y":
+            return None
+
         def call(*args):
+            if name == "text_width":
+                return 7 * len(args[0])
             if name == "text":
                 self.words.append(args[0])
             return self

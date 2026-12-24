@@ -8,11 +8,14 @@ from events.input import BUTTON_TYPES, ButtonDownEvent
 from machine import I2C
 from system.eventbus import eventbus
 
-from . import link
+from . import link, talk
 
 SETTING = "serial_link_port"
-ROWS = ("Link", "Port", "At start-up", "Test")
+ROWS = ("Link", "Port", "At start-up", "Two-way test", "Loopback test", "Monitor")
+HELD = 350  # ms: a C this soon after the last is the badge repeating it
 PAUSE, GAP = 500, 600  # ms: as the app opens, C is ignored until it has been up for PAUSE
+
+GREY = (0.6, 0.6, 0.6)
 
 
 def something_in(port):
@@ -29,7 +32,8 @@ class SerialLinkApp(App):
         self.error = ""
         self.said = ""
         self.sure = None  # the port that C, pressed again, uses though something is in it
-        self.sent = 0
+        self.page = None  # or a talk.Test, a talk.Monitor, or "loopback" before that test starts
+        self.last_c = 0
         self.picked = 0
         self.boot = None
         self.updated = self.paused = time.ticks_add(time.ticks_ms(), -2 * GAP)
@@ -46,9 +50,31 @@ class SerialLinkApp(App):
         now = time.ticks_ms()
         if time.ticks_diff(now, self.updated) > GAP:
             self.paused = now  # just come to the front
+            self.page = None
         self.updated = now
         self.on = link.port()  # another app may have taken the pins
+        if isinstance(self.page, talk.Monitor):
+            self.page.add(talk.read())
+        elif isinstance(self.page, talk.Test) and self.page.done is None:
+            self.page.step()
         return True
+
+    def _page_down(self, name, again):
+        page = self.page
+        if name == "CANCEL":
+            self.page = None
+            talk.drain()  # or it would be typed into the REPL later
+        elif isinstance(page, talk.Monitor):
+            if name == "CONFIRM":
+                page.clear()
+            elif name in ("LEFT", "RIGHT"):
+                page.white = not page.white
+                page.again()
+        elif name == "CONFIRM" and not again:
+            if page == "loopback":
+                self.page = talk.Loopback()
+            elif page.done is not None:
+                self.page = type(page)()
 
     def _down(self, event):
         for name in ("CANCEL", "CONFIRM", "LEFT", "RIGHT", "UP", "DOWN"):
@@ -61,6 +87,11 @@ class SerialLinkApp(App):
             if time.ticks_diff(now, self.updated) > GAP or time.ticks_diff(now, self.paused) < PAUSE:
                 self.paused = now
                 return
+        again = name == "CONFIRM" and time.ticks_diff(now, self.last_c) < HELD
+        if name == "CONFIRM":
+            self.last_c = now
+        if self.page:
+            return self._page_down(name, again)
         sure, self.sure = self.sure, None
         self.error = self.said = ""
         try:
@@ -74,8 +105,8 @@ class SerialLinkApp(App):
                 self.switch(sure)
             elif ROWS[self.picked] == "At start-up":
                 self.start_up()
-            elif name == "CONFIRM":
-                self.send()
+            elif name == "CONFIRM" and not again:
+                self.open(ROWS[self.picked])
         except (OSError, ValueError) as e:
             self.error = str(e)
 
@@ -113,39 +144,92 @@ class SerialLinkApp(App):
             self.error = "Switch the link on first"
         self.boot = link.boot_port()
 
-    def send(self):
-        self.sent += 1
-        print("Serial link: test %d, %d s after the start" % (self.sent, time.ticks_ms() // 1000))
-        self.said = "Test %d sent" % self.sent if self.on else "Link is off: sent to USB only"
+    def open(self, row):
+        if row == "Monitor":
+            talk.drain()
+            self.page = talk.Monitor(188, 8)
+        elif not self.on:
+            self.error = "Switch the link on first"
+        elif row == "Loopback test":
+            self.page = "loopback"
+        else:
+            self.page = talk.TwoWay()
 
     def value(self, row):
         return {"Link": "on" if self.on else "off", "Port": str(self.port),
-                "At start-up": "on" if self.boot else "off", "Test": ""}[row]
+                "At start-up": "on" if self.boot else "off"}.get(row, ">")
 
     def draw(self, ctx):
         ctx.save()
         ctx.rgb(0, 0, 0).rectangle(-120, -120, 240, 240).fill()
         ctx.text_baseline = ctx.MIDDLE
+        if isinstance(self.page, talk.Monitor):
+            self.draw_monitor(ctx, self.page)
+        elif self.page:
+            self.draw_test(ctx, self.page)
+        else:
+            self.draw_menu(ctx)
+        ctx.restore()
+
+    def quiet(self, ctx, text):
+        """The firmware prints words that change on the screen. On these pages that would go down
+        the link in the middle of a test, or round and round in the monitor: give it these."""
+        reader = getattr(ctx, "a11y", None)
+        if reader:
+            reader.add_alt(self, text)
+
+    def draw_test(self, ctx, page):
+        ready = page == "loopback"
+        self._centred(ctx, "Loopback test" if ready else page.TITLE, -80, 20, (0.8, 0.85, 1.0))
+        if ready:
+            self.quiet(ctx, "Loopback test")
+            for i, text in enumerate(("Take the probe's wires off", "HS_F and HS_G, then join",
+                                      "HS_F to HS_G")):
+                self._centred(ctx, text, -28 + i * 20, 15, (0.92, 0.92, 0.92))
+            self._centred(ctx, "C: start   F: back", 80, 13, GREY)
+            return
+        self.quiet(ctx, page.TITLE if page.done is None else page.said)
+        colour = {None: (0.92, 0.92, 0.92), True: (0.3, 1, 0.4), False: (1, 0.4, 0.3)}[page.done]
+        self._centred(ctx, page.said, -20, 20, colour)
+        self._centred(ctx, page.hint, 10, 14, (0.65, 0.8, 1.0))
+        if page.done is None:
+            self._centred(ctx, "%d s" % ((page.left() + 999) // 1000), 40, 16, GREY)
+        self._centred(ctx, "F: back" if page.done is None else "C: again   F: back", 80, 13, GREY)
+
+    def draw_monitor(self, ctx, page):
+        self.quiet(ctx, "Monitor")
+        self._centred(ctx, "Monitor", -98, 16, (0.8, 0.85, 1.0))
+        self._centred(ctx, "%d bytes in" % page.count + ("" if self.on else ", USB only"), -80, 12, GREY)
+        ctx.font_size = 14
+        ctx.text_align = ctx.LEFT
+        page.lay_out(ctx.text_width)
+        for i, row in enumerate(page.rows):
+            x = -94
+            for text, mark in row:
+                ctx.rgb(*((1, 0.7, 0.2) if mark else (0.92, 0.92, 0.92))).move_to(x, -58 + i * 16).text(text)
+                x += ctx.text_width(text)
+        self._centred(ctx, "< >: white space " + ("on" if page.white else "off"), 78, 12, GREY)
+        self._centred(ctx, "C: clear   F: back", 95, 12, GREY)
+
+    def draw_menu(self, ctx):
         self._centred(ctx, "Serial link", -92, 20, (0.8, 0.85, 1.0))
         for i, row in enumerate(ROWS):
-            y = -58 + i * 24
+            y = -66 + i * 20
             if i == self.picked:
-                ctx.rgb(0.16, 0.26, 0.42).rectangle(-94, y - 11, 188, 22).fill()
+                ctx.rgb(0.16, 0.26, 0.42).rectangle(-94, y - 10, 188, 20).fill()
             ctx.font_size = 16
             ctx.text_align = ctx.LEFT
             ctx.rgb(0.92, 0.92, 0.92).move_to(-86, y).text(row)
             ctx.text_align = ctx.RIGHT
             on = self.value(row) == "on"
             ctx.rgb(*((0.3, 1, 0.4) if on else (0.92, 0.92, 0.92))).move_to(86, y).text(self.value(row))
-        grey = (0.6, 0.6, 0.6)
-        self._centred(ctx, "HS_F: probe RX   HS_G: probe TX", 37, 13, (0.65, 0.8, 1.0))
-        self._centred(ctx, "115200 baud, 3.3 V only", 53, 13, (0.65, 0.8, 1.0))
+        self._centred(ctx, "HS_F: probe RX   HS_G: probe TX", 52, 13, (0.65, 0.8, 1.0))
+        self._centred(ctx, "115200 baud, 3.3 V only", 66, 13, (0.65, 0.8, 1.0))
         if self.error:
-            self._centred(ctx, self.error[:30], 73, 13, (1, 0.4, 0.3))
+            self._centred(ctx, self.error[:30], 82, 13, (1, 0.4, 0.3))
         else:
-            self._centred(ctx, self.said, 73, 14, (0.3, 1, 0.4))
-        self._centred(ctx, "C: change   F: leave", 93, 13, grey)
-        ctx.restore()
+            self._centred(ctx, self.said, 82, 14, (0.3, 1, 0.4))
+        self._centred(ctx, "C: change   F: leave", 99, 12, GREY)
 
     def _centred(self, ctx, text, y, size, colour):
         ctx.text_align = ctx.CENTER

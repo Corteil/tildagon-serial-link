@@ -251,14 +251,14 @@ class SerialLinkApp(App):
         colour = GREY if not self.on else (0.3, 1, 0.4) if self.probe else (1, 0.75, 0)
         swapped = self.on and self.swapped
         logo.draw(ctx, colour, swapped)
-        self._centred(ctx, "Serial link", -22, 20, (0.8, 0.85, 1.0))
-        self._centred(ctx, "Port %d: %s" % (self.port, "on" if self.on else "off"), 1, 18, colour)
+        self._centred(ctx, "Serial link", -80, 20, (0.8, 0.85, 1.0))
+        self._centred(ctx, "Port %d: %s" % (self.port, "on" if self.on else "off"), -54, 18, colour)
         self._centred(ctx, "HS_F: probe %s   HS_G: probe %s" % (("TX", "RX") if swapped else ("RX", "TX")),
-                      24, 13, (0.65, 0.8, 1.0))
-        self._centred(ctx, "115200 baud, 3.3 V only", 40, 13, (0.65, 0.8, 1.0))
-        self.message(ctx, 60)
-        self._centred(ctx, "C: on or off   < >: menu", 80, 13, GREY)
-        self._centred(ctx, "F: leave", 97, 13, GREY)
+                      45, 13, (0.65, 0.8, 1.0))
+        self._centred(ctx, "115200 baud, 3.3 V only", 60, 13, (0.65, 0.8, 1.0))
+        self.message(ctx, 76)
+        self._centred(ctx, "C: on or off   < >: menu", 91, 13, GREY)
+        self._centred(ctx, "F: leave", 105, 12, GREY)
 
     def message(self, ctx, y):
         if self.error:

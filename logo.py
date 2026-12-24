@@ -22,25 +22,25 @@ def wire(ctx, x, y, to_x, to_y):
 
 
 def draw(ctx, wires, swapped):
-    """wires: their colour. They cross when the pins are swapped."""
+    """In the middle of the screen. wires: their colour. They cross when the pins are swapped."""
     ctx.save()
     ctx.line_width = 3
     ctx.rgb(0.8, 0.85, 1.0)
-    path(ctx, [(-56 + 29 * math.cos(n * math.pi / 3), -66 + 29 * math.sin(n * math.pi / 3))
+    path(ctx, [(-52 + 29 * math.cos(n * math.pi / 3), 29 * math.sin(n * math.pi / 3))
                for n in range(6)], True)
     ctx.begin_path()
-    ctx.arc(-56, -66, 15, 0, math.pi * 2, False)
+    ctx.arc(-52, 0, 15, 0, math.pi * 2, False)
     ctx.stroke()
-    path(ctx, ((28, -85), (76, -85), (76, -51), (28, -51)), True)
-    path(ctx, ((52, -51), (52, -43)))
-    path(ctx, ((40, -42), (64, -42)))
-    path(ctx, ((35, -76), (42, -69), (35, -62)))  # a prompt
-    path(ctx, ((46, -61), (56, -61)))
+    path(ctx, ((32, -19), (80, -19), (80, 15), (32, 15)), True)
+    path(ctx, ((56, 15), (56, 23)))
+    path(ctx, ((44, 24), (68, 24)))
+    path(ctx, ((39, -10), (46, -3), (39, 4)))  # a prompt
+    path(ctx, ((50, 5), (60, 5)))
     ctx.rgb(*wires)
     if swapped:  # the badge sends from the lower one, HS_G
-        wire(ctx, -22, -58, 22, -76)
-        wire(ctx, 22, -58, -22, -76)
+        wire(ctx, -18, 8, 26, -10)
+        wire(ctx, 26, 8, -18, -10)
     else:
-        wire(ctx, -22, -76, 22, -76)
-        wire(ctx, 22, -58, -22, -58)
+        wire(ctx, -18, -10, 26, -10)
+        wire(ctx, 26, 8, -18, 8)
     ctx.restore()

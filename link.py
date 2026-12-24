@@ -13,6 +13,7 @@ BAUD = 115200
 TX, RX = 43, 44  # where serial port 0 is after a restart
 PINS = {1: (39, 40), 2: (35, 36), 3: (34, 33), 4: (11, 14), 5: (18, 16), 6: (3, 4)}  # HS_F, HS_G
 NO_DRIVER = 0x103  # ESP_ERR_INVALID_STATE
+ENOENT = 2
 
 # The ESP32-S3's pin switch: what goes out on pin 0 (and 4 on for each pin after it), and where
 # serial port 0's input, signal 12, comes from.
@@ -117,6 +118,7 @@ class Listen:
 
 def stop():
     n = port()
+    time.sleep_ms(12)  # as long as the 128 bytes it may still be sending take
     _move(TX, RX)
     if n:
         for pin in PINS[n]:
@@ -129,7 +131,9 @@ def _read():
     try:
         with open(BOOT) as f:
             return f.read()
-    except OSError:
+    except OSError as e:
+        if e.args[0] != ENOENT:
+            raise  # it is there: don't let it be written over
         return ""
 
 
@@ -141,7 +145,7 @@ def _split(text):
     if END not in rest:
         raise ValueError("odd lines in boot.py")
     ours, after = rest.split(END, 1)
-    return before + after.lstrip("\n"), ours
+    return before + (after[1:] if after.startswith("\n") else after), ours
 
 
 def boot_port():

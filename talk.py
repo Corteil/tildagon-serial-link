@@ -20,7 +20,7 @@ def read(most=256):
     """The bytes waiting, without waiting for more."""
     got = bytearray()
     source = getattr(sys.stdin, "buffer", sys.stdin)
-    while len(got) < most and _poll.poll(0):
+    while len(got) < most and any(e[1] & select.POLLIN for e in _poll.poll(0)):
         b = source.read(1)
         if not b:
             break
@@ -131,7 +131,10 @@ class WhichPin(Test):
         swapped = self.listen.swapped()
         if swapped is not None:
             self.listen.close()
-            self.finish(True, self.connect(swapped))
+            try:
+                self.finish(True, self.connect(swapped))
+            except (OSError, ValueError) as e:  # it would stop the app from here
+                self.finish(False, "That failed", str(e)[:30])
         elif not self.left():
             self.listen.close()
             self.finish(False, "Can't tell", "Is a terminal open there?")
@@ -188,6 +191,8 @@ class Monitor:
         self.new = self.raw
 
     def add(self, data):
+        if not data:
+            return
         self.count += len(data)
         self.raw = (self.raw + data)[-self.KEEP:]
         self.new = (self.new + data)[-self.KEEP:]

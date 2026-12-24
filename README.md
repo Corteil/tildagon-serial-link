@@ -61,6 +61,9 @@ that file is left alone. Turn it off before you put another hexpansion in that p
 Switching the link on checks the pins, then moves the REPL to the port. If something with an EEPROM is in the port, it
 asks first.
 
+If the hexpansion is taken out while the link is on, the link goes off, so that the REPL doesn't listen to whatever is
+plugged in there next. The badge only notices this if the hexpansion connects the detect pad (6) to GND.
+
 ### Which pin is which
 
 A serial adapter holds its TX wire high when it isn't sending. Before the link goes on, and before each two-way test,

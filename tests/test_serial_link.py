@@ -28,6 +28,7 @@ high, irqs = set(), {}  # the pins the probe holds high
 
 
 def restart():
+    store.clear()
     mem.clear()
     pins.clear()
     irqs.clear()
@@ -104,7 +105,7 @@ module("machine", Pin=Pin, UART=UART, I2C=I2C, mem32=mem)
 module("settings", get=store.get, set=store.__setitem__, save=lambda: None)
 module("app", App=App)
 module("events")
-module("events.input", BUTTON_TYPES=TYPES, ButtonDownEvent=Event)
+module("events.input", BUTTON_TYPES=TYPES, ButtonDownEvent=Event, ButtonUpEvent=3)
 module("system")
 module("system.hexpansion")
 module("system.hexpansion.events", HexpansionInsertionEvent=1, HexpansionRemovalEvent=2)
@@ -170,9 +171,10 @@ def fresh():
 
 def press(a, *names):
     for name in names:
-        now[0] += 400
+        now[0] += 100
         a.update(0)
         a._down(Event(TYPES[name]))
+        a._up(Event(TYPES[name]))
 
 
 def test_moving_it_and_back():
@@ -249,10 +251,12 @@ def test_loopback():
     for back, done, said_ in ((True, True, "Loopback works"), (False, False, "Nothing came back")):
         a = on_a_row("Loopback test")
         wire[1] = back
+        a.held = True
         now[0] += 200
         a.update(0)
         a._down(Event(TYPES["CONFIRM"]))  # the badge repeating the C that opened it
         assert a.page == "loopback"
+        a._up(Event(TYPES["CONFIRM"]))
         press(a, "CONFIRM")
         if back:
             wire[0] = b"[Screen reader] Loopback\r\n" + wire[0]
@@ -317,6 +321,7 @@ def test_swapped_wires():
     assert "tx=40, rx=39" in boot() and link.boot_port() == 1
     b = fresh()  # an app opened later sees it too
     assert (b.on, b.swapped, b.boot) == (1, True, 1)
+    a.updated = now[0]
     high.clear()
     high.add(40)  # put right: the two-way test sees it, and boot.py follows
     a.update(0)
@@ -378,6 +383,7 @@ def test_the_port_led():
     active, colours = portled.active, portled.led_colours
     active[2] = True  # another port, left alone
     a.port = 1
+    leds.written = {}
 
     def ticks(n, sent=0, received=0):
         got = []
@@ -438,6 +444,92 @@ def test_the_wires_flash():
         c = Ctx()
         a.draw(c)
         assert white not in c.colours  # off: nothing stays lit
+
+
+def test_a_boot_file_it_cannot_read_is_left_alone():
+    restart()
+    boot("precious = 1\n")
+    a = fresh()
+    press(a, "CONFIRM", "RIGHT", "DOWN")
+
+    def broken(name, mode="r"):
+        assert mode == "r", "written over"
+        raise OSError(5, "EIO")
+
+    link.open = broken
+    try:
+        press(a, "CONFIRM")
+        assert a.error
+    finally:
+        del link.open
+    assert boot() == "precious = 1\n"
+    text = "a = 1\n"
+    for after in ("", "\n\nb = 2\n"):  # blank lines after ours are theirs
+        boot(text)
+        link.set_boot(1)
+        boot(boot() + after)
+        link.set_boot(None)
+        assert boot() == text + after
+
+
+def test_a_failure_while_typing():
+    restart()
+    high.update((39, 40))
+    a = fresh()
+    press(a, "CONFIRM")
+
+    def full(n, swapped):
+        raise OSError(28, "ENOSPC")
+
+    a.boot, was, link.set_boot = 1, link.set_boot, full
+    try:
+        for _ in range(9):
+            irqs[40](None)
+        types(a, b"")  # an error here would stop the app
+    finally:
+        link.set_boot = was
+    assert a.page.done is False and a.page.said == "That failed" and a.on == 1
+
+
+def test_c_after_finding_the_pin_goes_back():
+    restart()
+    high.update((39, 40))
+    a = fresh()
+    press(a, "CONFIRM")
+    for _ in range(9):
+        irqs[40](None)
+    types(a, b"")
+    press(a, "CONFIRM")
+    assert a.page is None and link.where() == (1, False)
+
+
+def test_the_hexpansion_comes_out():
+    restart()
+    a = fresh()
+    press(a, "CONFIRM")
+    e = Module()
+    e.port = 2
+    a._removed(e)
+    assert link.where() == (1, False)
+    a.background_update(50)
+    mem[OUT + 4 * 39] = 0x100  # the firmware lets go of the pins, but the REPL still listens
+    a.update(0)
+    assert not a.on and mem[IN] & 0x3F == 40
+    e.port = 1
+    a._removed(e)
+    assert mem[IN] == 0x38 and a.error == "Hexpansion out: link off"
+
+
+def test_the_led_after_a_crash():
+    restart()
+    a = fresh()
+    press(a, "CONFIRM")
+    a.background_update(50)  # and the app stops here, with the LED dark
+    b = fresh()
+    b.background_update(50)
+    press(b, "CONFIRM")
+    b.background_update(50)
+    assert portled.led_colours == COLOURS and not portled.active[0] and not portled.taken
 
 
 def test_a_real_failure_is_told():
@@ -509,12 +601,15 @@ def test_a_held_c_does_nothing():
 def test_a_held_c_switches_once():
     restart()
     a = fresh()
-    press(a, "CONFIRM")
+    now[0] += 100
+    a.update(0)
+    a._down(Event(TYPES["CONFIRM"]))
     for _ in range(7):
-        now[0] += 200
+        now[0] += 450  # about 300 ms, or more when the badge is busy
         a.update(0)
         a._down(Event(TYPES["CONFIRM"]))
         assert a.on == 1
+    a._up(Event(TYPES["CONFIRM"]))
     press(a, "CONFIRM")
     assert not a.on
 

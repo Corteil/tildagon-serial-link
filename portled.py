@@ -14,6 +14,8 @@ except ImportError:
 SENT, RECEIVED = 0x60000064, 0x60000068
 ON = 2  # ticks of 50 ms that it is lit, and then dark, so that it flashes in steady traffic
 OFF = (0, 0, 0)
+THEIRS = tuple(led_colours)  # from here, in case the app is stopped part way and opened again
+taken = {}  # port: whether a hexpansion was in it, for the same reason
 
 
 class PortLed:
@@ -25,23 +27,23 @@ class PortLed:
         self.colour = OFF
 
     def inserted(self, event):
-        if event.port == self.port:
-            self.there = True
+        if event.port in taken:
+            taken[event.port] = True
 
     def removed(self, event):
-        if event.port == self.port:
-            self.there = False
+        if event.port in taken:
+            taken[event.port] = False
 
     def tick(self, port):
         """port: the one the link is on, or None."""
         if port != self.port:
             if self.port:
-                led_colours[self.port - 1] = self.theirs
-                active[self.port - 1] = self.there
-                self.show(self.port, self.theirs if self.there else OFF)
+                led_colours[self.port - 1] = THEIRS[self.port - 1]
+                there = active[self.port - 1] = taken.pop(self.port)
+                self.show(self.port, THEIRS[self.port - 1] if there else OFF)
             self.port = port
             if port:
-                self.theirs, self.there = led_colours[port - 1], active[port - 1]
+                taken.setdefault(port, active[port - 1])
                 self.at = self.where()
                 self.sent = self.received = False
                 self.count = 0

@@ -4,7 +4,7 @@ import time
 
 import settings
 from app import App
-from events.input import BUTTON_TYPES, ButtonDownEvent
+from events.input import BUTTON_TYPES, ButtonDownEvent, ButtonUpEvent
 from machine import I2C
 from system.eventbus import eventbus
 from system.hexpansion.events import HexpansionInsertionEvent, HexpansionRemovalEvent
@@ -13,7 +13,7 @@ from . import link, logo, portled, talk
 
 SETTING = "serial_link_port"
 ROWS = ("Port", "At start-up", "Two-way test", "Loopback test", "Monitor")
-HELD = 350  # ms: a C this soon after the last is the badge repeating it
+HELD = 1000  # ms: with no C for this long, its release was missed
 PAUSE, GAP = 500, 600  # ms: as the app opens, C is ignored until it has been up for PAUSE
 
 GREY = (0.6, 0.6, 0.6)
@@ -35,6 +35,7 @@ class SerialLinkApp(App):
         self.sure = None  # the port that C, pressed again, uses though something is in it
         self.page = None  # or a talk.Test, a talk.Monitor, or "loopback" before that test starts
         self.last_c = 0
+        self.held = False  # C is still down: the badge sends it again about every 300 ms
         self.menu = False  # the main page, or the menu beside it
         self.probe = True  # False: on, but no probe was found
         self.picked = 0
@@ -47,19 +48,25 @@ class SerialLinkApp(App):
             self.error = str(e)
         saved = settings.get(SETTING)
         self.port = self.on or self.boot or (saved if saved in link.PINS else 1)
+        self.linked = self.on  # the port it was last on, after another app or the firmware takes it
         self.led = portled.PortLed()
         eventbus.on(HexpansionInsertionEvent, self.led.inserted, self)
         eventbus.on(HexpansionRemovalEvent, self.led.removed, self)
+        eventbus.on(HexpansionRemovalEvent, self._removed, self)
         eventbus.on(ButtonDownEvent, self._down, self)
+        eventbus.on(ButtonUpEvent, self._up, self)
 
     def background_update(self, delta):
         """Every 50 ms, whatever app is in front."""
-        self.led.tick(link.port())
+        port = link.port()
+        self.linked = port or self.linked
+        self.led.tick(port)
 
     def update(self, delta):
         now = time.ticks_ms()
         if time.ticks_diff(now, self.updated) > GAP:
             self.paused = now  # just come to the front
+            self.held = False
             self.close()
         self.updated = now
         self.on, self.swapped = link.where() or (None, self.swapped)  # another app may have taken the pins
@@ -87,8 +94,24 @@ class SerialLinkApp(App):
         elif name == "CONFIRM" and not again:
             if page == "loopback":
                 self.page = talk.Loopback()
+            elif isinstance(page, talk.WhichPin) and page.done:
+                self.close()
             elif page.done is not None:
                 self.page = page.again()
+
+    def _removed(self, event):
+        """The firmware lets go of a port's pins when its hexpansion comes out, but the REPL would
+        still be listening there, to whatever goes in next."""
+        if event.port == self.linked:
+            self.close()
+            link.stop()
+            self.on = self.linked = None
+            self.said = ""
+            self.error = "Hexpansion out: link off"
+
+    def _up(self, event):
+        if BUTTON_TYPES["CONFIRM"] in event.button:
+            self.held = False
 
     def _down(self, event):
         for name in ("CANCEL", "CONFIRM", "LEFT", "RIGHT", "UP", "DOWN"):
@@ -101,9 +124,9 @@ class SerialLinkApp(App):
             if time.ticks_diff(now, self.updated) > GAP or time.ticks_diff(now, self.paused) < PAUSE:
                 self.paused = now
                 return
-        again = name == "CONFIRM" and time.ticks_diff(now, self.last_c) < HELD
+        again = name == "CONFIRM" and self.held and time.ticks_diff(now, self.last_c) < HELD
         if name == "CONFIRM":
-            self.last_c = now
+            self.last_c, self.held = now, True
         if self.page:
             return self._page_down(name, again)
         if again:
@@ -137,7 +160,7 @@ class SerialLinkApp(App):
         """The link goes off: the new port may have something in it."""
         if self.on:
             link.stop()
-            self.on = None
+            self.on = self.linked = None
         if self.boot:
             link.set_boot(None)
             self.boot = None
@@ -148,6 +171,7 @@ class SerialLinkApp(App):
     def switch(self, sure=None):
         if self.on:
             link.stop()
+            self.linked = None
             self.said = "Off"
         elif sure != self.port and something_in(self.port):
             self.sure = self.port
@@ -168,6 +192,7 @@ class SerialLinkApp(App):
         """Switch on, sending on HS_F, or on HS_G if swapped. Returns what to say."""
         link.start(self.port, swapped)
         self.on, self.swapped, self.probe = self.port, swapped, True
+        self.linked = self.port
         if self.boot:
             link.set_boot(self.port, swapped)
         print("Serial link: port %d%s" % (self.port, ", pins swapped" if swapped else ""))
@@ -237,7 +262,8 @@ class SerialLinkApp(App):
         self._centred(ctx, page.hint, 10, 14, (0.65, 0.8, 1.0))
         if page.done is None:
             self._centred(ctx, "%d s" % ((page.left() + 999) // 1000), 40, 16, GREY)
-        self._centred(ctx, "F: back" if page.done is None else "C: again   F: back", 80, 13, GREY)
+        again = page.done is not None and not (page.done and isinstance(page, talk.WhichPin))
+        self._centred(ctx, "C: again   F: back" if again else "F: back", 80, 13, GREY)
 
     def draw_monitor(self, ctx, page):
         self.quiet(ctx, "Monitor")

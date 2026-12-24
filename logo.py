@@ -2,6 +2,8 @@
 
 import math
 
+FLASH = (1, 1, 1)
+
 
 def path(ctx, points, close=False):
     ctx.begin_path()
@@ -21,8 +23,9 @@ def wire(ctx, x, y, to_x, to_y):
                for a in (0.6, 0, -0.6)])
 
 
-def draw(ctx, wires, swapped):
-    """In the middle of the screen. wires: their colour. They cross when the pins are swapped."""
+def draw(ctx, wires, swapped, sending=False, receiving=False):
+    """In the middle of the screen. wires: their colour. They cross when the pins are swapped,
+    and each turns white as it carries something."""
     ctx.save()
     ctx.line_width = 3
     ctx.rgb(0.8, 0.85, 1.0)
@@ -36,11 +39,9 @@ def draw(ctx, wires, swapped):
     path(ctx, ((44, 24), (68, 24)))
     path(ctx, ((39, -10), (46, -3), (39, 4)))  # a prompt
     path(ctx, ((50, 5), (60, 5)))
-    ctx.rgb(*wires)
-    if swapped:  # the badge sends from the lower one, HS_G
-        wire(ctx, -18, 8, 26, -10)
-        wire(ctx, 26, 8, -18, -10)
-    else:
-        wire(ctx, -18, -10, 26, -10)
-        wire(ctx, 26, 8, -18, 8)
+    # The badge sends from the upper one, HS_F, or from the lower one when they are swapped.
+    ctx.rgb(*(FLASH if sending else wires))
+    wire(ctx, -18, 8 if swapped else -10, 26, -10)
+    ctx.rgb(*(FLASH if receiving else wires))
+    wire(ctx, 26, 8, -18, -10 if swapped else 8)
     ctx.restore()

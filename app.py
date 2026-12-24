@@ -258,7 +258,8 @@ class SerialLinkApp(App):
         """Green: on. Amber: on, but no probe found. Grey: off."""
         colour = GREY if not self.on else (0.3, 1, 0.4) if self.probe else (1, 0.75, 0)
         swapped = self.on and self.swapped
-        logo.draw(ctx, colour, swapped)
+        _, sending, receiving = self.led.colour  # in time with the port's LED
+        logo.draw(ctx, colour, swapped, sending, receiving)
         self._centred(ctx, "Serial link", -80, 20, (0.8, 0.85, 1.0))
         self._centred(ctx, "Port %d: %s" % (self.port, "on" if self.on else "off"), -54, 18, colour)
         self._centred(ctx, "HS_F: probe %s   HS_G: probe %s" % (("TX", "RX") if swapped else ("RX", "TX")),

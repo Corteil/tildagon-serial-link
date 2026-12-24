@@ -39,6 +39,8 @@ On the main page C switches the link on or off, left and right open the menu, an
 are green when the link is on, amber when it is on but no adapter was found, and grey when it is off. They cross when
 the pins are swapped.
 
+Each wire turns white as it carries something, in time with the LED below.
+
 While the link is on, the LED beside its port flashes with the traffic: green as the badge sends, blue as it receives,
 light blue for both. It is dark when nothing moves. This carries on after you leave the app, but after a restart it
 starts once the app has been opened. With the pattern set to mirror onto the port LEDs, the flashes are fainter.

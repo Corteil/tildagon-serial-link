@@ -412,6 +412,34 @@ def test_the_port_led():
     active[2] = False
 
 
+def test_the_wires_flash():
+    white = (1, 1, 1)
+    for swapped in (False, True):
+        restart()
+        if swapped:
+            high.clear()
+            high.add(39)
+        a = fresh()
+        press(a, "CONFIRM")
+        a.background_update(50)
+        got = []
+        for sent, received in ((0, 0), (1, 0), (0, 0), (0, 0), (0, 1 << 11), (0, 0), (0, 0), (1, 1 << 11)):
+            mem[portled.SENT] += sent
+            mem[portled.RECEIVED] += received
+            a.background_update(50)
+            c = Ctx()
+            a.draw(c)
+            got.append(tuple(x == white for x in c.colours[2:4]))  # after the black and the picture
+        assert got[:3] == [(False, False), (True, False), (True, False)], got
+        assert (False, True) in got and got[3] == (False, False), got
+        a.led.paint((0, 255, 0))
+        press(a, "CONFIRM")
+        a.background_update(50)
+        c = Ctx()
+        a.draw(c)
+        assert white not in c.colours  # off: nothing stays lit
+
+
 def test_a_real_failure_is_told():
     restart()
     code[0] = -1
@@ -506,12 +534,15 @@ class Ctx:
 
     def __init__(self):
         self.words = []
+        self.colours = []
 
     def __getattr__(self, name):
         if name == "a11y":
             return None
 
         def call(*args):
+            if name == "rgb":
+                self.colours.append(args)
             if name == "text_width":
                 return 7 * len(args[0])
             if name == "text":

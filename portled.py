@@ -47,6 +47,7 @@ class PortLed:
                 self.count = 0
                 self.paint(OFF)
         if not port:
+            self.colour = OFF
             return
         at = self.where()
         self.sent = self.sent or at[0] != self.at[0]

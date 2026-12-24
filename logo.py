@@ -26,10 +26,10 @@ def draw(ctx, wires, swapped):
     ctx.save()
     ctx.line_width = 3
     ctx.rgb(0.8, 0.85, 1.0)
-    path(ctx, [(-52 + 29 * math.cos(n * math.pi / 3), 29 * math.sin(n * math.pi / 3))
-               for n in range(6)], True)
+    path(ctx, [(-54 + 29 * math.sin(n * math.pi / 3), -29 * math.cos(n * math.pi / 3))
+               for n in range(6)], True)  # the first corner is at the top
     ctx.begin_path()
-    ctx.arc(-52, 0, 15, 0, math.pi * 2, False)
+    ctx.arc(-54, 0, 15, 0, math.pi * 2, False)
     ctx.stroke()
     path(ctx, ((32, -19), (80, -19), (80, 15), (32, 15)), True)
     path(ctx, ((56, 15), (56, 23)))

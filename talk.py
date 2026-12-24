@@ -6,6 +6,8 @@ import select
 import sys
 import time
 
+from . import link
+
 OURS = "Serial link:"
 READER = "[Screen reader]"  # the firmware prints the screen's words after this
 ANSWER_MS, LOOP_MS = 20000, 2000
@@ -53,6 +55,12 @@ class Test:
     def finish(self, well, said, hint=""):
         self.done, self.said, self.hint = well, said, hint
 
+    def again(self):
+        return type(self)()
+
+    def close(self):
+        drain()  # or it would be typed into the REPL later
+
     def left(self):
         return max(0, self.TIME - time.ticks_diff(time.ticks_ms(), self.began))
 
@@ -98,8 +106,40 @@ class TwoWay(Test):
         if self.heard:
             self.finish(False, "Not the number", "Something came in: see Monitor")
         else:
-            self.finish(False, "Nothing came back", "Check HS_G to the probe's TX")
+            self.finish(False, "Nothing came back", "Check the probe's TX wire")
         print(OURS, "no right answer in time")
+
+
+class WhichPin(Test):
+    """The probe holds both wires high, so see which one moves as somebody types on the Pi."""
+
+    TITLE, TIME = "Which pin?", ANSWER_MS
+
+    def __init__(self, port, connect):
+        self.port, self.connect = port, connect
+        super().__init__()
+
+    def again(self):
+        return WhichPin(self.port, self.connect)
+
+    def begin(self):
+        self.said = "Type on the Pi"
+        self.hint = "Any keys, in its terminal"
+        self.listen = link.Listen(self.port)
+
+    def step(self):
+        swapped = self.listen.swapped()
+        if swapped is not None:
+            self.listen.close()
+            self.finish(True, self.connect(swapped))
+        elif not self.left():
+            self.listen.close()
+            self.finish(False, "Can't tell", "Is a terminal open there?")
+
+    def close(self):
+        if self.done is None:
+            self.listen.close()
+        drain()
 
 
 class Loopback(Test):
@@ -125,6 +165,9 @@ class Loopback(Test):
 
 class Monitor:
     """What comes in, in rows of (text, is a mark)."""
+
+    def close(self):
+        drain()
 
     KEEP = 512  # bytes, to lay out again when white space is shown or not
 

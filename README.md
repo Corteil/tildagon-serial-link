@@ -22,6 +22,7 @@ A proto hexpansion and a Raspberry Pi Debug Probe (its UART socket), or another 
 - Leave 3V3 unconnected: each side has its own power.
 - A 5 V adapter can damage the badge.
 - 330 Ω to 1 kΩ in each signal line protects the pins.
+- HS_F and HS_G can be either way round: the app finds the adapter's TX and swaps its pins to suit.
 - It needs no EEPROM. Give it a port of its own.
 
 ## Install
@@ -38,7 +39,7 @@ Up and down pick a line, C changes it, left and right change the port, F leaves.
 
 | Line | Does |
 |---|---|
-| Link | Moves the REPL to the port, or back. If something with an EEPROM is in the port, it asks first |
+| Link | Checks the pins, then moves the REPL to the port, or back. If something with an EEPROM is in the port, it asks first |
 | Port | 1 to 6. Changing it switches the link and At start-up off |
 | At start-up | Moves the REPL each time the badge starts. The link must be on first |
 | Two-way test | Checks both directions, with the computer |
@@ -48,14 +49,27 @@ Up and down pick a line, C changes it, left and right change the port, F leaves.
 **At start-up** adds a few lines to the badge's `boot.py`, between two marks, and takes them out again. The rest of
 that file is left alone. Turn it off before you put another hexpansion in that port.
 
+### Which pin is which
+
+A serial adapter holds its TX wire high when it isn't sending. Before the link goes on, and before each two-way test,
+the app reads both pins without driving either, and then receives on the one that is held high.
+
+- "On" or "On, pins swapped": it found the adapter. The bottom of the screen shows the wiring as it is.
+- "On, but no probe found": neither pin is high. It uses HS_F to send. Plug the adapter in, then switch the link off
+  and on, or run the two-way test, before you use it.
+- "Type on the Pi": both are high, as some adapters pull RX up too. Press some keys in the terminal there, and the app
+  sees which pin moves.
+
+At start-up uses the order found last and doesn't check, so if you change the wires, run the two-way test.
+
 ### Two-way test
 
 Open a terminal on the computer first (`mpremote connect PORT repl`). The badge sends a random 4-digit number, and you
 type it back there and press Enter, within 20 seconds. The badge doesn't show the number, so a right answer means that
 both directions work.
 
-- No number on the computer: check HS_F to the adapter's RX.
-- A number, but "Nothing came back": check HS_G to the adapter's TX.
+- No number on the computer: check the adapter's RX wire.
+- A number, but "Nothing came back": check the adapter's TX wire.
 - "Not the number": something came in. Look at it in Monitor.
 
 ### Loopback test

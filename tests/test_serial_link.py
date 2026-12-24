@@ -24,21 +24,33 @@ OUT, IN = 0x60004554, 0x60004184
 now = [10000]
 mem, pins, seen = {}, {}, {}
 code = [-0x103]
+high, irqs = set(), {}  # the pins the probe holds high
 
 
 def restart():
     mem.clear()
     pins.clear()
+    irqs.clear()
+    high.clear()
+    high.update(g for f, g in ((39, 40), (35, 36), (34, 33), (11, 14), (18, 16), (3, 4)))
     mem[IN] = 0
     for n in range(49):
         mem[OUT + 4 * n] = 0x100
 
 
 class Pin:
-    IN, PULL_UP = 1, 2
+    IN, PULL_UP, PULL_DOWN, IRQ_FALLING = 1, 2, 3, 4
 
     def __init__(self, n, mode, pull):
+        self.n = n
         pins[n] = pull
+        assert mem[OUT + 4 * n] != 12 or mem[IN] == 0x38 or pull == Pin.PULL_UP or pull is None, "still sending"
+
+    def value(self):
+        return 1 if self.n in high else 0
+
+    def irq(self, handler, trigger=None):
+        irqs[self.n] = handler
 
 
 def UART(n, tx, rx):
@@ -85,6 +97,7 @@ TYPES = {n: Button(n) for n in ("CANCEL", "CONFIRM", "LEFT", "RIGHT", "UP", "DOW
 store = {}
 clock = Module()
 clock.ticks_ms = lambda: now[0]
+clock.sleep_ms = lambda ms: None
 clock.ticks_diff = lambda a, b: a - b
 clock.ticks_add = lambda a, b: a + b
 module("machine", Pin=Pin, UART=UART, I2C=I2C, mem32=mem)
@@ -99,7 +112,7 @@ package = module("serial_link", __name__="serial_link", __spec__=None)
 package.__path__ = HERE + "/.." if sys.implementation.name == "micropython" else [HERE + "/.."]
 from serial_link import app as A, link, talk  # noqa: E402
 
-A.time = talk.time = clock
+A.time = talk.time = link.time = clock
 wire = [b"", False]  # what is waiting to be read; whether what is printed comes back
 
 
@@ -268,6 +281,77 @@ def test_monitor():
 
 def test_the_real_read_does_not_wait():
     assert isinstance(real_read(4), bytes)
+
+
+def test_swapped_wires():
+    restart()
+    boot("")
+    high.clear()
+    high.add(39)
+    a = fresh()
+    press(a, "CONFIRM")
+    assert (a.said, a.swapped, link.where()) == ("On, pins swapped", True, (1, True))
+    c = Ctx()
+    a.draw(c)
+    assert "HS_F: probe TX   HS_G: probe RX" in c.words
+    press(a, "DOWN", "DOWN", "CONFIRM")
+    assert "tx=40, rx=39" in boot() and link.boot_port() == 1
+    b = fresh()  # an app opened later sees it too
+    assert (b.on, b.swapped, b.boot) == (1, True, 1)
+    high.clear()
+    high.add(40)  # put right: the two-way test sees it, and boot.py follows
+    a.update(0)
+    now[0] += 550
+    a.update(0)
+    press(a, "DOWN", "CONFIRM")
+    assert link.where() == (1, False) and "tx=39, rx=40" in boot() and a.page.done is None
+    high.clear()  # can't tell: as it was
+    press(a, "CANCEL")
+    now[0] += 400
+    press(a, "CONFIRM")
+    assert link.where() == (1, False)
+
+
+def test_no_probe():
+    restart()
+    high.clear()
+    a = fresh()
+    press(a, "CONFIRM")
+    assert a.said == "On, but no probe found" and link.where() == (1, False)
+
+
+def test_both_high():
+    for pin, other, swapped in ((39, 40, True), (40, 39, False)):
+        restart()
+        high.update((39, 40))
+        a = fresh()
+        press(a, "CONFIRM")
+        assert a.page.said == "Type on the Pi" and link.where() is None
+        for _ in range(2):
+            irqs[pin](None)
+            irqs[other](None)
+        types(a, b"")
+        assert a.page.done is None
+        for _ in range(9):
+            irqs[pin](None)
+        types(a, b"")
+        assert a.page.done is True and link.where() == (1, swapped) and irqs[pin] is None
+        now[0] += 400
+        press(a, "CANCEL")
+        assert a.on == 1 and a.page is None
+    restart()
+    high.update((39, 40))
+    a = fresh()
+    press(a, "CONFIRM")
+    for _ in range(41):
+        now[0] += 500
+        a.update(0)
+    assert a.page.said == "Can't tell" and link.where() is None
+    now[0] += 400
+    press(a, "CONFIRM")
+    assert a.page.done is None and irqs[39]
+    press(a, "CANCEL")
+    assert a.page is None and irqs[39] is None and not a.on
 
 
 def test_a_real_failure_is_told():

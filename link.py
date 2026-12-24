@@ -5,6 +5,8 @@ that aren't brought out. This moves it. Errors, print and the messages of a cras
 there, whatever USB is doing.
 """
 
+import time
+
 import machine
 
 BAUD = 115200
@@ -39,21 +41,78 @@ def _move(tx, rx):
             raise
 
 
-def port():
-    """The port the REPL is on, or None. Asks the chip, so it is right after a restart too."""
+def order(n, swapped):
+    """The pins the badge sends and receives on: HS_F and HS_G, or the other way round."""
+    f, g = PINS[n]
+    return (g, f) if swapped else (f, g)
+
+
+def where():
+    """(port, swapped) if the REPL is on a port, or None. Asks the chip, so it is right after a
+    restart too."""
     source = machine.mem32[IN]
-    for n, (tx, rx) in PINS.items():
-        if source & (SWITCHED | 0x3F) == SWITCHED | rx and machine.mem32[OUT + 4 * tx] & 0x1FF == SIGNAL:
-            return n
+    for n in PINS:
+        for swapped in (False, True):
+            tx, rx = order(n, swapped)
+            if source & (SWITCHED | 0x3F) == SWITCHED | rx and machine.mem32[OUT + 4 * tx] & 0x1FF == SIGNAL:
+                return n, swapped
     return None
 
 
-def start(n):
-    if port() not in (None, n):
+def port():
+    at = where()
+    return at[0] if at else None
+
+
+def start(n, swapped=False):
+    if where() not in (None, (n, swapped)):
         stop()
-    _move(*PINS[n])
-    if port() != n:
+    _move(*order(n, swapped))
+    if where() != (n, swapped):
         raise OSError("the pins didn't move")
+
+
+def look(n):
+    """Which of the port's pins are held high, as (HS_F, HS_G). A serial adapter holds its TX
+    high when it has nothing to send. This drives neither pin, and leaves the link off."""
+    if port():
+        stop()
+    pins = [machine.Pin(p, machine.Pin.IN, machine.Pin.PULL_DOWN) for p in PINS[n]]
+    high = [0, 0]
+    for _ in range(20):
+        time.sleep_ms(1)
+        for i, pin in enumerate(pins):
+            high[i] += pin.value()
+    for p in PINS[n]:
+        machine.Pin(p, machine.Pin.IN, None)
+    return high[0] >= 5, high[1] >= 5  # not all 20: it may be sending
+
+
+class Listen:
+    """Both pins held high: count which one moves when somebody types on the other side."""
+
+    def __init__(self, n):
+        self.moved = [0, 0]
+        self.pins = [machine.Pin(p, machine.Pin.IN, machine.Pin.PULL_UP) for p in PINS[n]]
+        for pin, seen in zip(self.pins, (self._f, self._g)):
+            pin.irq(seen, machine.Pin.IRQ_FALLING)
+
+    def _f(self, pin):
+        self.moved[0] += 1
+
+    def _g(self, pin):
+        self.moved[1] += 1
+
+    def swapped(self):
+        """True if the other side sends on HS_F, False if on HS_G, None if not known yet."""
+        f, g = self.moved
+        if max(f, g) < 4 or max(f, g) < 3 * min(f, g):  # one wire can disturb the other
+            return None
+        return f > g
+
+    def close(self):
+        for pin in self.pins:
+            pin.irq(None)
 
 
 def stop():
@@ -88,18 +147,19 @@ def _split(text):
 def boot_port():
     """The port boot.py puts the REPL on, or None."""
     ours = _split(_read())[1]
-    for n, (tx, rx) in PINS.items():
-        if ours and "tx=%d, rx=%d" % (tx, rx) in ours:
-            return n
+    for n in PINS:
+        for swapped in (False, True):
+            if ours and "tx=%d, rx=%d" % order(n, swapped) in ours:
+                return n
     return None
 
 
-def set_boot(n):
+def set_boot(n, swapped=False):
     """Have boot.py put the REPL on port n, or not if None. The rest of it stays as it is."""
     old = _read()
     text = _split(old)[0]
     if n:
-        tx, rx = PINS[n]
+        tx, rx = order(n, swapped)
         if text and not text.endswith("\n"):
             text += "\n"
         text += START + LINES % (rx, tx, rx) + END + "\n"

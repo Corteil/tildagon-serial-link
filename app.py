@@ -37,7 +37,7 @@ class SerialLinkApp(App):
         self.picked = 0
         self.boot = None
         self.updated = self.paused = time.ticks_add(time.ticks_ms(), -2 * GAP)
-        self.on = link.port()
+        self.on, self.swapped = link.where() or (None, False)
         try:
             self.boot = link.boot_port()
         except ValueError as e:
@@ -50,20 +50,24 @@ class SerialLinkApp(App):
         now = time.ticks_ms()
         if time.ticks_diff(now, self.updated) > GAP:
             self.paused = now  # just come to the front
-            self.page = None
+            self.close()
         self.updated = now
-        self.on = link.port()  # another app may have taken the pins
+        self.on, self.swapped = link.where() or (None, self.swapped)  # another app may have taken the pins
         if isinstance(self.page, talk.Monitor):
             self.page.add(talk.read())
         elif isinstance(self.page, talk.Test) and self.page.done is None:
             self.page.step()
         return True
 
+    def close(self):
+        if isinstance(self.page, (talk.Test, talk.Monitor)):
+            self.page.close()
+        self.page = None
+
     def _page_down(self, name, again):
         page = self.page
         if name == "CANCEL":
-            self.page = None
-            talk.drain()  # or it would be typed into the REPL later
+            self.close()
         elif isinstance(page, talk.Monitor):
             if name == "CONFIRM":
                 page.clear()
@@ -74,7 +78,7 @@ class SerialLinkApp(App):
             if page == "loopback":
                 self.page = talk.Loopback()
             elif page.done is not None:
-                self.page = type(page)()
+                self.page = page.again()
 
     def _down(self, event):
         for name in ("CANCEL", "CONFIRM", "LEFT", "RIGHT", "UP", "DOWN"):
@@ -130,16 +134,30 @@ class SerialLinkApp(App):
             self.sure = self.port
             self.error = "Port %d is in use. C: use it" % self.port
         else:
-            link.start(self.port)
-            print("Serial link: port %d" % self.port)
-            self.said = "On"
+            f, g = link.look(self.port)
+            if f and g:
+                self.page = talk.WhichPin(self.port, self.connect)
+            elif f or g:
+                self.said = self.connect(f)
+            else:
+                self.connect(False)
+                self.said = "On, but no probe found"
         self.on = link.port()
+
+    def connect(self, swapped):
+        """Switch on, sending on HS_F, or on HS_G if swapped. Returns what to say."""
+        link.start(self.port, swapped)
+        self.on, self.swapped = self.port, swapped
+        if self.boot:
+            link.set_boot(self.port, swapped)
+        print("Serial link: port %d%s" % (self.port, ", pins swapped" if swapped else ""))
+        return "On, pins swapped" if swapped else "On"
 
     def start_up(self):
         if self.boot:
             link.set_boot(None)
         elif self.on:
-            link.set_boot(self.port)
+            link.set_boot(self.port, self.swapped)
         else:
             self.error = "Switch the link on first"
         self.boot = link.boot_port()
@@ -153,6 +171,8 @@ class SerialLinkApp(App):
         elif row == "Loopback test":
             self.page = "loopback"
         else:
+            f, g = link.look(self.port)  # the wires may have changed since it went on
+            self.connect(f if f != g else self.swapped)
             self.page = talk.TwoWay()
 
     def value(self, row):
@@ -223,7 +243,8 @@ class SerialLinkApp(App):
             ctx.text_align = ctx.RIGHT
             on = self.value(row) == "on"
             ctx.rgb(*((0.3, 1, 0.4) if on else (0.92, 0.92, 0.92))).move_to(86, y).text(self.value(row))
-        self._centred(ctx, "HS_F: probe RX   HS_G: probe TX", 52, 13, (0.65, 0.8, 1.0))
+        wires = ("TX", "RX") if self.on and self.swapped else ("RX", "TX")
+        self._centred(ctx, "HS_F: probe %s   HS_G: probe %s" % wires, 52, 13, (0.65, 0.8, 1.0))
         self._centred(ctx, "115200 baud, 3.3 V only", 66, 13, (0.65, 0.8, 1.0))
         if self.error:
             self._centred(ctx, self.error[:30], 82, 13, (1, 0.4, 0.3))

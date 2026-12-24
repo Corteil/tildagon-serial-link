@@ -33,7 +33,7 @@ def restart():
     irqs.clear()
     high.clear()
     high.update(g for f, g in ((39, 40), (35, 36), (34, 33), (11, 14), (18, 16), (3, 4)))
-    mem[IN] = 0
+    mem[IN] = mem[portled.SENT] = mem[portled.RECEIVED] = 0
     for n in range(49):
         mem[OUT + 4 * n] = 0x100
 
@@ -106,11 +106,31 @@ module("app", App=App)
 module("events")
 module("events.input", BUTTON_TYPES=TYPES, ButtonDownEvent=Event)
 module("system")
+module("system.hexpansion")
+module("system.hexpansion.events", HexpansionInsertionEvent=1, HexpansionRemovalEvent=2)
+module("system.backleds")
+module("system.backleds.app", active_back_leds=[False] * 6)
+
+
+class Leds:
+    def __init__(self):
+        self.set, self.written = {}, {}
+
+    def __setitem__(self, n, colour):
+        self.set[n] = colour
+
+    def write(self):
+        self.written = self.set.copy()
+
+
+COLOURS = [(255, 0, 0), (255, 255, 0), (0, 255, 0), (0, 255, 255), (0, 0, 255), (255, 0, 255)]
+leds = Leds()
+module("tildagonos", tildagonos=module("t", leds=leds), led_colours=COLOURS[:])
 module("system.eventbus", eventbus=module("bus", on=lambda *a: None))
 # The app as a package, whatever this folder is called
 package = module("serial_link", __name__="serial_link", __spec__=None)
 package.__path__ = HERE + "/.." if sys.implementation.name == "micropython" else [HERE + "/.."]
-from serial_link import app as A, link, talk  # noqa: E402
+from serial_link import app as A, link, portled, talk  # noqa: E402
 
 A.time = talk.time = link.time = clock
 wire = [b"", False]  # what is waiting to be read; whether what is printed comes back
@@ -350,6 +370,46 @@ def test_both_high():
     assert a.page.done is None and irqs[39]
     press(a, "CANCEL")
     assert a.page is None and irqs[39] is None and not a.on
+
+
+def test_the_port_led():
+    restart()
+    a = fresh()
+    active, colours = portled.active, portled.led_colours
+    active[2] = True  # another port, left alone
+    a.port = 1
+
+    def ticks(n, sent=0, received=0):
+        got = []
+        for _ in range(n):
+            mem[portled.SENT] = (mem[portled.SENT] + sent) & 0x3FF
+            mem[portled.RECEIVED] = ((mem[portled.RECEIVED] >> 11) + received & 0x3FF) << 11
+            a.background_update(50)
+            got.append(leds.written.get(13))
+        return got
+
+    off, green, blue, both = (0, 0, 0), (0, 255, 0), (0, 0, 255), (0, 255, 255)
+    assert ticks(3, 5, 5) == [None] * 3  # the link is off
+    press(a, "CONFIRM")
+    assert ticks(3) == [off] * 3 and active[0] and colours[0] == off
+    assert ticks(1, 1) + ticks(4) == [green, green, off, off, off]
+    assert ticks(1, 0, 1) + ticks(4) == [blue, blue, off, off, off]
+    assert ticks(8, 3, 3) == [both, both, off, off] * 2  # it flashes
+    ticks(9)
+    ticks(1, 1)
+    assert ticks(1, 0, 1) + ticks(5) == [green, off, off, blue, blue, off]  # one while lit isn't lost
+    assert colours[0] == off and colours[1:] == COLOURS[1:]
+    e = Module()
+    e.port = 1
+    a.led.inserted(e)
+    press(a, "CONFIRM")  # off: as the firmware had it, with what was plugged in since
+    assert ticks(1) == [COLOURS[0]] and colours == COLOURS and active == [True, False, True] + [False] * 3
+    press(a, "CONFIRM")
+    ticks(1)
+    a.led.removed(e)
+    press(a, "RIGHT", "UP", "UP", "UP", "UP", "UP", "RIGHT")  # another port: the link goes off
+    assert a.port == 2 and ticks(1) == [off] and colours == COLOURS and not active[0]
+    active[2] = False
 
 
 def test_a_real_failure_is_told():

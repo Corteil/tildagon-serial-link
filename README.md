@@ -29,7 +29,7 @@ A proto hexpansion and a Raspberry Pi Debug Probe (its UART socket), or another 
 
 ```sh
 mpremote mkdir :apps/serial_link
-mpremote cp __init__.py app.py link.py logo.py talk.py metadata.json tildagon.toml :apps/serial_link/
+mpremote cp __init__.py app.py link.py logo.py portled.py talk.py metadata.json tildagon.toml :apps/serial_link/
 mpremote reset
 ```
 
@@ -38,6 +38,10 @@ mpremote reset
 On the main page C switches the link on or off, left and right open the menu, and F leaves. The wires in the picture
 are green when the link is on, amber when it is on but no adapter was found, and grey when it is off. They cross when
 the pins are swapped.
+
+While the link is on, the LED beside its port flashes with the traffic: green as the badge sends, blue as it receives,
+light blue for both. It is dark when nothing moves. This carries on after you leave the app, but after a restart it
+starts once the app has been opened. With the pattern set to mirror onto the port LEDs, the flashes are fainter.
 
 In the menu, up and down pick a line, C chooses it, and F goes back. Left and right change the port.
 

@@ -7,8 +7,9 @@ from app import App
 from events.input import BUTTON_TYPES, ButtonDownEvent
 from machine import I2C
 from system.eventbus import eventbus
+from system.hexpansion.events import HexpansionInsertionEvent, HexpansionRemovalEvent
 
-from . import link, logo, talk
+from . import link, logo, portled, talk
 
 SETTING = "serial_link_port"
 ROWS = ("Port", "At start-up", "Two-way test", "Loopback test", "Monitor")
@@ -46,7 +47,14 @@ class SerialLinkApp(App):
             self.error = str(e)
         saved = settings.get(SETTING)
         self.port = self.on or self.boot or (saved if saved in link.PINS else 1)
+        self.led = portled.PortLed()
+        eventbus.on(HexpansionInsertionEvent, self.led.inserted, self)
+        eventbus.on(HexpansionRemovalEvent, self.led.removed, self)
         eventbus.on(ButtonDownEvent, self._down, self)
+
+    def background_update(self, delta):
+        """Every 50 ms, whatever app is in front."""
+        self.led.tick(link.port())
 
     def update(self, delta):
         now = time.ticks_ms()

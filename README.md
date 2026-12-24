@@ -1,0 +1,67 @@
+# Serial link
+
+An app for the [Tildagon badge](https://tildagon.badge.emfcamp.org/) that puts its MicroPython REPL on two pins of a
+hexpansion port. A computer can then reach the badge when USB can't, for example while the badge is a USB host.
+
+The badge's firmware already runs a REPL on the chip's serial port 0, beside the USB one, but on pins that aren't
+brought out. This moves it. `print`, errors and the messages of a crash come out there, and `mpremote` should work
+over it. It needs no special firmware.
+
+**Status: new. It has only been tested on a computer, against the firmware's source (v2.2.1-rc1).**
+
+## Wiring
+
+A proto hexpansion and a Raspberry Pi Debug Probe (its UART socket), or another **3.3 V** serial adapter:
+
+| Hexpansion | Pad | Adapter |
+|---|---|---|
+| HS_F, the badge sends | 12 | RX |
+| HS_G, the badge receives | 13 | TX |
+| GND | 14 | GND |
+
+- Leave 3V3 unconnected: each side has its own power.
+- A 5 V adapter can damage the badge.
+- 330 Ω to 1 kΩ in each signal line protects the pins.
+- It needs no EEPROM. Give it a port of its own.
+
+## Install
+
+```sh
+mpremote mkdir :apps/serial_link
+mpremote cp __init__.py app.py link.py metadata.json tildagon.toml :apps/serial_link/
+mpremote reset
+```
+
+## Use
+
+Up and down pick a line, C changes it, left and right change the port, F leaves.
+
+| Line | Does |
+|---|---|
+| Link | Moves the REPL to the port, or back. If something with an EEPROM is in the port, it asks first |
+| Port | 1 to 6. Changing it switches the link and At start-up off |
+| At start-up | Moves the REPL each time the badge starts. The link must be on first |
+| Test | Sends a line, with a number and the time since the badge started |
+
+**At start-up** adds a few lines to the badge's `boot.py`, between two marks, and takes them out again. The rest of
+that file is left alone. Turn it off before you put another hexpansion in that port.
+
+With the badge and the adapter both plugged in, tell `mpremote` which to use:
+
+```sh
+ls -l /dev/serial/by-id/
+mpremote connect /dev/ttyACM1 repl          # the adapter's port
+mpremote connect /dev/ttyACM1 resume fs ls
+```
+
+- It runs at 115200 baud: 10 KB takes about a second.
+- A line about `uart_driver_install` as the link goes on is normal. MicroPython moves the pins, then asks for a
+  setting that this port doesn't have. The app reads the chip's registers to see that the pins moved.
+- The first lines after a restart, from the chip itself, aren't shown.
+- `mpremote` commands and Ctrl-C stop the badge's apps, as they do over USB. Restart it afterwards.
+
+## Tests
+
+`python3 tests/test_serial_link.py`, or with `micropython`. They use stand-ins for the badge.
+
+MIT licence.

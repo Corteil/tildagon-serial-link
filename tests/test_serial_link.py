@@ -150,7 +150,7 @@ def fresh():
 
 def press(a, *names):
     for name in names:
-        now[0] += 100
+        now[0] += 400
         a.update(0)
         a._down(Event(TYPES[name]))
 
@@ -174,12 +174,12 @@ def on_a_row(row):
     wire[:] = [b"", False]
     link.start(1)
     a = fresh()
+    a.menu = True
     a.picked = A.ROWS.index(row)
     now[0] += 1000
     a.update(0)
     now[0] += 500
     a.update(0)
-    now[0] += 500
     press(a, "CONFIRM")
     return a
 
@@ -204,7 +204,6 @@ def test_two_way():
     assert a.page.done is None
     types(a, b"\r")
     assert a.page.done is True and lines[-1] == "Serial link: both ways work"
-    now[0] += 400
     press(a, "CONFIRM")  # again
     assert a.page.done is None
     press(a, "CANCEL")
@@ -230,9 +229,10 @@ def test_loopback():
     for back, done, said_ in ((True, True, "Loopback works"), (False, False, "Nothing came back")):
         a = on_a_row("Loopback test")
         wire[1] = back
-        press(a, "CONFIRM")  # the badge repeating the C that opened it
+        now[0] += 200
+        a.update(0)
+        a._down(Event(TYPES["CONFIRM"]))  # the badge repeating the C that opened it
         assert a.page == "loopback"
-        now[0] += 400
         press(a, "CONFIRM")
         if back:
             wire[0] = b"[Screen reader] Loopback\r\n" + wire[0]
@@ -246,7 +246,6 @@ def test_the_tests_need_the_link():
     a = on_a_row("Monitor")
     link.stop()
     press(a, "CANCEL")
-    now[0] += 400
     press(a, "UP", "CONFIRM")
     assert a.page is None and a.error == "Switch the link on first"
 
@@ -294,20 +293,17 @@ def test_swapped_wires():
     c = Ctx()
     a.draw(c)
     assert "HS_F: probe TX   HS_G: probe RX" in c.words
-    press(a, "DOWN", "DOWN", "CONFIRM")
+    press(a, "RIGHT", "DOWN", "CONFIRM")
     assert "tx=40, rx=39" in boot() and link.boot_port() == 1
     b = fresh()  # an app opened later sees it too
     assert (b.on, b.swapped, b.boot) == (1, True, 1)
     high.clear()
     high.add(40)  # put right: the two-way test sees it, and boot.py follows
     a.update(0)
-    now[0] += 550
-    a.update(0)
     press(a, "DOWN", "CONFIRM")
     assert link.where() == (1, False) and "tx=39, rx=40" in boot() and a.page.done is None
     high.clear()  # can't tell: as it was
     press(a, "CANCEL")
-    now[0] += 400
     press(a, "CONFIRM")
     assert link.where() == (1, False)
 
@@ -317,7 +313,11 @@ def test_no_probe():
     high.clear()
     a = fresh()
     press(a, "CONFIRM")
-    assert a.said == "On, but no probe found" and link.where() == (1, False)
+    assert a.said == "On, but no probe found" and link.where() == (1, False) and not a.probe
+    high.add(40)
+    press(a, "RIGHT", "UP", "UP", "UP")
+    press(a, "CONFIRM")
+    assert a.probe and a.page.done is None
 
 
 def test_both_high():
@@ -336,7 +336,6 @@ def test_both_high():
             irqs[pin](None)
         types(a, b"")
         assert a.page.done is True and link.where() == (1, swapped) and irqs[pin] is None
-        now[0] += 400
         press(a, "CANCEL")
         assert a.on == 1 and a.page is None
     restart()
@@ -347,7 +346,6 @@ def test_both_high():
         now[0] += 500
         a.update(0)
     assert a.page.said == "Can't tell" and link.where() is None
-    now[0] += 400
     press(a, "CONFIRM")
     assert a.page.done is None and irqs[39]
     press(a, "CANCEL")
@@ -369,25 +367,25 @@ def test_the_app():
     restart()
     boot("# mine\nx = 1")
     a = fresh()
-    press(a, "DOWN", "DOWN", "CONFIRM")
+    press(a, "RIGHT", "DOWN", "CONFIRM")
     assert a.error == "Switch the link on first" and boot() == "# mine\nx = 1"
-    press(a, "UP", "UP", "CONFIRM")
+    press(a, "CANCEL", "CONFIRM")
     assert (a.on, a.said) == (1, "On")
-    press(a, "DOWN", "DOWN", "CONFIRM")
+    press(a, "RIGHT", "CONFIRM")
     assert a.boot == 1 and boot().startswith("# mine\nx = 1\n# serial link: start\n")
     restart()  # and what boot.py does then
     exec(boot(), {})
     assert link.port() == 1 and pins[40] == Pin.PULL_UP
     a = fresh()
     assert a.on == a.boot == 1
-    press(a, "DOWN", "DOWN", "CONFIRM")
+    press(a, "RIGHT", "DOWN", "CONFIRM")
     assert boot() == "# mine\nx = 1\n" and a.boot is None
     press(a, "CONFIRM", "UP", "RIGHT")  # another port: all off
     assert (a.port, a.on, a.boot, link.port()) == (2, None, None, None) and boot() == "# mine\nx = 1\n"
     assert store["serial_link_port"] == 2 and fresh().port == 2
     press(a, "LEFT", "LEFT")
     assert a.port == 6
-    press(a, "CANCEL")
+    press(a, "CANCEL", "CANCEL")
     assert a.gone == 1
 
 
@@ -399,7 +397,7 @@ def test_a_port_in_use():
     a = fresh()
     press(a, "CONFIRM")
     assert a.error == "Port 1 is in use. C: use it" and not a.on
-    press(a, "DOWN", "UP", "CONFIRM")  # not straight away: it asks again
+    press(a, "RIGHT", "CANCEL", "CONFIRM")  # not straight away: it asks again
     assert not a.on
     press(a, "CONFIRM")
     assert a.on == 1
@@ -420,13 +418,26 @@ def test_a_held_c_does_nothing():
     assert a.on == 1
 
 
+def test_a_held_c_switches_once():
+    restart()
+    a = fresh()
+    press(a, "CONFIRM")
+    for _ in range(7):
+        now[0] += 200
+        a.update(0)
+        a._down(Event(TYPES["CONFIRM"]))
+        assert a.on == 1
+    press(a, "CONFIRM")
+    assert not a.on
+
+
 def test_odd_lines_in_boot_are_left_alone():
     restart()
     text = "a = 1\n# serial link: start\nsomeone cut the rest"
     boot(text)
     a = fresh()
     assert a.error == "odd lines in boot.py"
-    press(a, "CONFIRM", "DOWN", "DOWN", "CONFIRM")
+    press(a, "CONFIRM", "RIGHT", "DOWN", "CONFIRM")
     assert boot() == text and a.error == "odd lines in boot.py"
 
 
@@ -454,6 +465,7 @@ def test_drawing():
     a = fresh()
     for error in ("", "x" * 90):
         a.error = error
+        a.menu = not error
         c = Ctx()
         a.draw(c)
         assert "Serial link" in c.words and max(len(w) for w in c.words) <= 32

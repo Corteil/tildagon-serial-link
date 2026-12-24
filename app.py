@@ -8,10 +8,10 @@ from events.input import BUTTON_TYPES, ButtonDownEvent
 from machine import I2C
 from system.eventbus import eventbus
 
-from . import link, talk
+from . import link, logo, talk
 
 SETTING = "serial_link_port"
-ROWS = ("Link", "Port", "At start-up", "Two-way test", "Loopback test", "Monitor")
+ROWS = ("Port", "At start-up", "Two-way test", "Loopback test", "Monitor")
 HELD = 350  # ms: a C this soon after the last is the badge repeating it
 PAUSE, GAP = 500, 600  # ms: as the app opens, C is ignored until it has been up for PAUSE
 
@@ -34,6 +34,8 @@ class SerialLinkApp(App):
         self.sure = None  # the port that C, pressed again, uses though something is in it
         self.page = None  # or a talk.Test, a talk.Monitor, or "loopback" before that test starts
         self.last_c = 0
+        self.menu = False  # the main page, or the menu beside it
+        self.probe = True  # False: on, but no probe was found
         self.picked = 0
         self.boot = None
         self.updated = self.paused = time.ticks_add(time.ticks_ms(), -2 * GAP)
@@ -96,20 +98,29 @@ class SerialLinkApp(App):
             self.last_c = now
         if self.page:
             return self._page_down(name, again)
+        if again:
+            return
         sure, self.sure = self.sure, None
         self.error = self.said = ""
         try:
-            if name == "CANCEL":
-                self.minimise()
+            if not self.menu:
+                if name == "CANCEL":
+                    self.minimise()
+                elif name == "CONFIRM":
+                    self.switch(sure)
+                elif name in ("LEFT", "RIGHT"):
+                    self.menu = True
+            elif name == "CANCEL":
+                self.menu = False
             elif name in ("UP", "DOWN"):
                 self.picked = (self.picked + (1 if name == "DOWN" else -1)) % len(ROWS)
             elif ROWS[self.picked] == "Port":
                 self.change_port(-1 if name == "LEFT" else 1)
-            elif ROWS[self.picked] == "Link":
-                self.switch(sure)
+            elif name != "CONFIRM":
+                self.menu = False
             elif ROWS[self.picked] == "At start-up":
                 self.start_up()
-            elif name == "CONFIRM" and not again:
+            else:
                 self.open(ROWS[self.picked])
         except (OSError, ValueError) as e:
             self.error = str(e)
@@ -141,13 +152,14 @@ class SerialLinkApp(App):
                 self.said = self.connect(f)
             else:
                 self.connect(False)
+                self.probe = False
                 self.said = "On, but no probe found"
         self.on = link.port()
 
     def connect(self, swapped):
         """Switch on, sending on HS_F, or on HS_G if swapped. Returns what to say."""
         link.start(self.port, swapped)
-        self.on, self.swapped = self.port, swapped
+        self.on, self.swapped, self.probe = self.port, swapped, True
         if self.boot:
             link.set_boot(self.port, swapped)
         print("Serial link: port %d%s" % (self.port, ", pins swapped" if swapped else ""))
@@ -173,10 +185,11 @@ class SerialLinkApp(App):
         else:
             f, g = link.look(self.port)  # the wires may have changed since it went on
             self.connect(f if f != g else self.swapped)
+            self.probe = f or g
             self.page = talk.TwoWay()
 
     def value(self, row):
-        return {"Link": "on" if self.on else "off", "Port": str(self.port),
+        return {"Port": str(self.port),
                 "At start-up": "on" if self.boot else "off"}.get(row, ">")
 
     def draw(self, ctx):
@@ -187,8 +200,10 @@ class SerialLinkApp(App):
             self.draw_monitor(ctx, self.page)
         elif self.page:
             self.draw_test(ctx, self.page)
-        else:
+        elif self.menu:
             self.draw_menu(ctx)
+        else:
+            self.draw_main(ctx)
         ctx.restore()
 
     def quiet(self, ctx, text):
@@ -231,26 +246,40 @@ class SerialLinkApp(App):
         self._centred(ctx, "< >: white space " + ("on" if page.white else "off"), 78, 12, GREY)
         self._centred(ctx, "C: clear   F: back", 95, 12, GREY)
 
+    def draw_main(self, ctx):
+        """Green: on. Amber: on, but no probe found. Grey: off."""
+        colour = GREY if not self.on else (0.3, 1, 0.4) if self.probe else (1, 0.75, 0)
+        swapped = self.on and self.swapped
+        logo.draw(ctx, colour, swapped)
+        self._centred(ctx, "Serial link", -22, 20, (0.8, 0.85, 1.0))
+        self._centred(ctx, "Port %d: %s" % (self.port, "on" if self.on else "off"), 1, 18, colour)
+        self._centred(ctx, "HS_F: probe %s   HS_G: probe %s" % (("TX", "RX") if swapped else ("RX", "TX")),
+                      24, 13, (0.65, 0.8, 1.0))
+        self._centred(ctx, "115200 baud, 3.3 V only", 40, 13, (0.65, 0.8, 1.0))
+        self.message(ctx, 60)
+        self._centred(ctx, "C: on or off   < >: menu", 80, 13, GREY)
+        self._centred(ctx, "F: leave", 97, 13, GREY)
+
+    def message(self, ctx, y):
+        if self.error:
+            self._centred(ctx, self.error[:30], y, 13, (1, 0.4, 0.3))
+        elif self.said not in ("On", "Off"):  # the main page says that already
+            self._centred(ctx, self.said, y, 14, (0.3, 1, 0.4) if self.probe else (1, 0.75, 0))
+
     def draw_menu(self, ctx):
         self._centred(ctx, "Serial link", -92, 20, (0.8, 0.85, 1.0))
         for i, row in enumerate(ROWS):
-            y = -66 + i * 20
+            y = -56 + i * 24
             if i == self.picked:
-                ctx.rgb(0.16, 0.26, 0.42).rectangle(-94, y - 10, 188, 20).fill()
+                ctx.rgb(0.16, 0.26, 0.42).rectangle(-94, y - 11, 188, 22).fill()
             ctx.font_size = 16
             ctx.text_align = ctx.LEFT
             ctx.rgb(0.92, 0.92, 0.92).move_to(-86, y).text(row)
             ctx.text_align = ctx.RIGHT
             on = self.value(row) == "on"
             ctx.rgb(*((0.3, 1, 0.4) if on else (0.92, 0.92, 0.92))).move_to(86, y).text(self.value(row))
-        wires = ("TX", "RX") if self.on and self.swapped else ("RX", "TX")
-        self._centred(ctx, "HS_F: probe %s   HS_G: probe %s" % wires, 52, 13, (0.65, 0.8, 1.0))
-        self._centred(ctx, "115200 baud, 3.3 V only", 66, 13, (0.65, 0.8, 1.0))
-        if self.error:
-            self._centred(ctx, self.error[:30], 82, 13, (1, 0.4, 0.3))
-        else:
-            self._centred(ctx, self.said, 82, 14, (0.3, 1, 0.4))
-        self._centred(ctx, "C: change   F: leave", 99, 12, GREY)
+        self.message(ctx, 68)
+        self._centred(ctx, "C: choose   F: back", 92, 13, GREY)
 
     def _centred(self, ctx, text, y, size, colour):
         ctx.text_align = ctx.CENTER

@@ -29,17 +29,20 @@ A proto hexpansion and a Raspberry Pi Debug Probe (its UART socket), or another 
 
 ```sh
 mpremote mkdir :apps/serial_link
-mpremote cp __init__.py app.py link.py talk.py metadata.json tildagon.toml :apps/serial_link/
+mpremote cp __init__.py app.py link.py logo.py talk.py metadata.json tildagon.toml :apps/serial_link/
 mpremote reset
 ```
 
 ## Use
 
-Up and down pick a line, C changes it, left and right change the port, F leaves.
+On the main page C switches the link on or off, left and right open the menu, and F leaves. The wires in the picture
+are green when the link is on, amber when it is on but no adapter was found, and grey when it is off. They cross when
+the pins are swapped.
+
+In the menu, up and down pick a line, C chooses it, and F goes back. Left and right change the port.
 
 | Line | Does |
 |---|---|
-| Link | Checks the pins, then moves the REPL to the port, or back. If something with an EEPROM is in the port, it asks first |
 | Port | 1 to 6. Changing it switches the link and At start-up off |
 | At start-up | Moves the REPL each time the badge starts. The link must be on first |
 | Two-way test | Checks both directions, with the computer |
@@ -48,6 +51,9 @@ Up and down pick a line, C changes it, left and right change the port, F leaves.
 
 **At start-up** adds a few lines to the badge's `boot.py`, between two marks, and takes them out again. The rest of
 that file is left alone. Turn it off before you put another hexpansion in that port.
+
+Switching the link on checks the pins, then moves the REPL to the port. If something with an EEPROM is in the port, it
+asks first.
 
 ### Which pin is which
 
